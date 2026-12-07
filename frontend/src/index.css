@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Dark is the default. Status colours (red/amber/green) are reserved for verdicts. */
+:root,
+[data-theme="dark"] {
+  --base: #0a1024;
+  --surface: #121a33;
+  --raised: #18223f;
+  --line: #24305a;
+  --ink: #e6eaf5;
+  --muted: #8d97b5;
+  --blue: #5b8cff;
+  --violet: #8b5cf6;
+  --red: #f05252;
+  --amber: #f5a524;
+  --green: #22c55e;
+  --red-soft: rgba(240, 82, 82, 0.12);
+  --amber-soft: rgba(245, 165, 36, 0.12);
+  --green-soft: rgba(34, 197, 94, 0.12);
+  /* chart series: validated pair (dark surface) */
+  --series-a: #3fa7d6;
+  --series-b: #e0679a;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --base: #f3f5fb;
+  --surface: #ffffff;
+  --raised: #eef1f9;
+  --line: #d6dcec;
+  --ink: #0e1530;
+  --muted: #56607f;
+  --blue: #2f5bea;
+  --violet: #6d3fe0;
+  --red: #c62828;
+  --amber: #a85f00;
+  --green: #15803d;
+  --red-soft: rgba(198, 40, 40, 0.09);
+  --amber-soft: rgba(168, 95, 0, 0.1);
+  --green-soft: rgba(21, 128, 61, 0.09);
+  --series-a: #1f7fb0;
+  --series-b: #c2457a;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-base: var(--base);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-blue: var(--blue);
+  --color-violet: var(--violet);
+  --color-danger: var(--red);
+  --color-warn: var(--amber);
+  --color-safe: var(--green);
+  --color-danger-soft: var(--red-soft);
+  --color-warn-soft: var(--amber-soft);
+  --color-safe-soft: var(--green-soft);
+  --color-series-a: var(--series-a);
+  --color-series-b: var(--series-b);
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+html {
+  background: var(--base);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100vh;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--blue) 35%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.prose-measure {
+  max-width: 68ch;
+}
+
+/* Faint grid that echoes a URL being measured: used once, behind the hero. */
+.hero-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, black 30%, transparent 75%);
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--raised) 0%, color-mix(in srgb, var(--line) 70%, var(--raised)) 50%, var(--raised) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 8px;
+}
+
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Recharts text follows theme tokens */
+.recharts-text { fill: var(--muted); font-size: 12px; }
+.recharts-cartesian-grid line { stroke: var(--line); }

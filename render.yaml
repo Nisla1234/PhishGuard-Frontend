@@ -1,0 +1,20 @@
+# Render Blueprint for the PhishGuard API. Set CORS_ORIGINS in the Render dashboard
+# to your Vercel URL (for example https://phishguard.vercel.app). Nothing here is secret.
+services:
+  - type: web
+    name: phishguard-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CORS_ORIGIN_REGEX
+        sync: false
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"

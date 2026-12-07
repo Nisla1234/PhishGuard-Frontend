@@ -1,0 +1,60 @@
+{
+ "bundle_version": "1.0",
+ "created": "2026-12-05T19:44:37",
+ "representation": "R1",
+ "model_family": "Random Forest",
+ "model_params": {
+  "min_samples_leaf": 5
+ },
+ "features": [
+  "url_length",
+  "hostname_length",
+  "path_length",
+  "query_length",
+  "tld_length",
+  "subdomain_count",
+  "path_depth",
+  "query_param_count",
+  "dot_count",
+  "hyphen_count",
+  "underscore_count",
+  "slash_count",
+  "special_char_count",
+  "digit_count",
+  "digit_ratio",
+  "letter_ratio",
+  "hostname_url_ratio",
+  "url_entropy",
+  "is_https",
+  "has_ip_address",
+  "has_at_symbol",
+  "has_double_slash_redirect",
+  "has_punycode",
+  "suspicious_keyword_count"
+ ],
+ "feature_extractor_version": "1.0.0",
+ "calibration_method": "isotonic",
+ "score_type": "proba",
+ "score_kind": "calibrated phishing probability (isotonic fitted on development OOF scores; checked on the locked test set)",
+ "t_low": 0.01373,
+ "t_high": 0.01373,
+ "decision_threshold": 0.5,
+ "positive_class": 1,
+ "label_mapping": {
+  "raw_label_1": "legitimate",
+  "raw_label_0": "phishing",
+  "model_y_1": "PHISHING (positive)",
+  "model_y_0": "LEGITIMATE"
+ },
+ "training_data_sha256": "a236549cd369cd80bd478ff8e1779cbf44c58d5c3f79f7a51a1adbed7d06d1c6",
+ "trained_on": "PhiUSIIL development split (Track A, domain-grouped)",
+ "versions": {
+  "python": "3.13.18",
+  "numpy": "2.5.3",
+  "pandas": "3.0.5",
+  "scikit-learn": "1.9.1",
+  "matplotlib": "3.11.2",
+  "tldextract": "5.4.0",
+  "shap": "0.54.1"
+ }
+}

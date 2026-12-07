@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# Node
+node_modules/
+dist/
+# Secrets and local settings: never commit
+.env
+.env.local
+.env.*.local
+*.log
+# Raw datasets stay out of the repository
+*.csv.gz
+*.zip
+data/
+!backend/tests/fixtures/*.csv
+
+frontend/.env.development
+frontend/tsconfig.tsbuildinfo

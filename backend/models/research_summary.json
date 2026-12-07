@@ -1,0 +1,410 @@
+{
+ "_note": "Research results from the executed PhishGuard notebook (locked domain-grouped test set). These are NOT live website statistics.",
+ "dataset": {
+  "name": "UCI PhiUSIIL Phishing URL Dataset (ID 967)",
+  "raw_rows": 235795,
+  "raw_columns": 56,
+  "rows_after_cleaning": 235370,
+  "phishing": 100520,
+  "legitimate": 134850,
+  "duplicates_removed": 425,
+  "registrable_domains": 175509
+ },
+ "split": {
+  "development_urls": 188296,
+  "test_urls": 47074,
+  "shared_domains_dev_test": 0
+ },
+ "format_shortcut": {
+  "rule": "legitimate if URL starts with https://www. and nothing follows the host",
+  "rule_accuracy_full_data": 0.9973361091048137,
+  "rule_accuracy_test": 0.9972808769171942,
+  "stress_test": {
+   "R1": {
+    "legit_homepages_tested": 26970,
+    "legit_flagged_phishing_before": 0.0002224694104560623,
+    "legit_flagged_phishing_after_adding_slash": 1.0,
+    "legit_mean_prob_change": 0.9947197397676611,
+    "phish_with_path_tested": 10754,
+    "phish_detected_before": 1.0,
+    "phish_detected_after_reducing_to_https_www_host": 0.44560163660033475,
+    "max_abs_change_any": 0.9973371961740835
+   },
+   "R2": {
+    "legit_homepages_tested": 26970,
+    "legit_flagged_phishing_before": 0.04160177975528365,
+    "legit_flagged_phishing_after_adding_slash": 0.04160177975528365,
+    "legit_mean_prob_change": 0.0,
+    "phish_with_path_tested": 10754,
+    "phish_detected_before": 0.8042588804165892,
+    "phish_detected_after_reducing_to_https_www_host": 0.8042588804165892,
+    "max_abs_change_any": 0.0
+   }
+  }
+ },
+ "selected_models": {
+  "R2": {
+   "model": "HistGradientBoosting + Platt calibration",
+   "representation": "Host-normalised (14 features)",
+   "test_metrics": {
+    "roc_auc": {
+     "value": 0.84403,
+     "ci_low": 0.78393,
+     "ci_high": 0.89474
+    },
+    "pr_auc": {
+     "value": 0.86509,
+     "ci_low": 0.76261,
+     "ci_high": 0.93259
+    },
+    "mcc": {
+     "value": 0.64411,
+     "ci_low": 0.53897,
+     "ci_high": 0.72255
+    },
+    "accuracy": {
+     "value": 0.82054,
+     "ci_low": 0.7958,
+     "ci_high": 0.85159
+    },
+    "recall": {
+     "value": 0.63559,
+     "ci_low": 0.49308,
+     "ci_high": 0.75514
+    },
+    "specificity": {
+     "value": 0.9584,
+     "ci_low": 0.95139,
+     "ci_high": 0.96399
+    },
+    "f1": {
+     "value": 0.75156,
+     "ci_low": 0.62806,
+     "ci_high": 0.84268
+    },
+    "brier": {
+     "value": 0.13358,
+     "ci_low": 0.11088,
+     "ci_high": 0.1514
+    }
+   }
+  },
+  "R1": {
+   "model": "Random Forest + isotonic calibration",
+   "representation": "Full-URL (24 features)",
+   "test_metrics": {
+    "roc_auc": {
+     "value": 0.99725,
+     "ci_low": 0.99656,
+     "ci_high": 0.99781
+    },
+    "pr_auc": {
+     "value": 0.99737,
+     "ci_low": 0.99637,
+     "ci_high": 0.99814
+    },
+    "mcc": {
+     "value": 0.98381,
+     "ci_low": 0.96776,
+     "ci_high": 0.99282
+    },
+    "accuracy": {
+     "value": 0.99203,
+     "ci_low": 0.98376,
+     "ci_high": 0.99662
+    },
+    "recall": {
+     "value": 0.98165,
+     "ci_low": 0.96963,
+     "ci_high": 0.99152
+    },
+    "specificity": {
+     "value": 0.99978,
+     "ci_low": 0.99959,
+     "ci_high": 0.99993
+    },
+    "f1": {
+     "value": 0.99059,
+     "ci_low": 0.98444,
+     "ci_high": 0.9956
+    },
+    "brier": {
+     "value": 0.00705,
+     "ci_low": 0.00321,
+     "ci_high": 0.01377
+    }
+   }
+  }
+ },
+ "stratified_R2": {
+  "plain registrable domain (no subdomain, not IP)": {
+   "urls": 34596,
+   "phishing": 8397,
+   "phishing_share": 0.2427159209157128,
+   "roc_auc": 0.6430184099991579,
+   "pr_auc": 0.4390467949526644,
+   "recall_at_0.5": 0.1458854352745028,
+   "fp_rate_at_0.5": 0.025115462422229857
+  },
+  "has subdomain (excluding www)": {
+   "urls": 12394,
+   "phishing": 11623,
+   "phishing_share": 0.9377924802323705,
+   "roc_auc": 0.9470540264489669,
+   "pr_auc": 0.9962704702945737,
+   "recall_at_0.5": 0.9867504086724598,
+   "fp_rate_at_0.5": 0.6018158236057068
+  }
+ },
+ "risk_tiers_test": {
+  "R1": [
+   {
+    "representation": "R1",
+    "tier": "LOWER",
+    "urls": 26218,
+    "share_of_urls": 0.556953,
+    "phishing_rate": 0.006179,
+    "share_of_all_phishing": 0.008058,
+    "share_of_all_legitimate": 0.96611
+   },
+   {
+    "representation": "R1",
+    "tier": "MEDIUM",
+    "urls": 0,
+    "share_of_urls": 0.0,
+    "phishing_rate": null,
+    "share_of_all_phishing": 0.0,
+    "share_of_all_legitimate": 0.0
+   },
+   {
+    "representation": "R1",
+    "tier": "HIGH",
+    "urls": 20856,
+    "share_of_urls": 0.443047,
+    "phishing_rate": 0.956176,
+    "share_of_all_phishing": 0.991942,
+    "share_of_all_legitimate": 0.03389
+   }
+  ],
+  "R2": [
+   {
+    "representation": "R2",
+    "tier": "LOWER",
+    "urls": 4301,
+    "share_of_urls": 0.091367,
+    "phishing_rate": 0.15322,
+    "share_of_all_phishing": 0.03278,
+    "share_of_all_legitimate": 0.135039
+   },
+   {
+    "representation": "R2",
+    "tier": "MEDIUM",
+    "urls": 30242,
+    "share_of_urls": 0.642435,
+    "phishing_rate": 0.243205,
+    "share_of_all_phishing": 0.365848,
+    "share_of_all_legitimate": 0.84861
+   },
+   {
+    "representation": "R2",
+    "tier": "HIGH",
+    "urls": 12531,
+    "share_of_urls": 0.266198,
+    "phishing_rate": 0.964807,
+    "share_of_all_phishing": 0.601373,
+    "share_of_all_legitimate": 0.016352
+   }
+  ]
+ },
+ "thresholds": {
+  "R1": {
+   "t_low": 0.01373,
+   "t_high": 0.01373
+  },
+  "R2": {
+   "t_low": 0.182282,
+   "t_high": 0.676379
+  }
+ },
+ "all_models_test": [
+  {
+   "representation": "R1",
+   "model": "Dummy (prior)",
+   "accuracy": 0.572928,
+   "recall": 0.0,
+   "specificity": 1.0,
+   "mcc": 0.0,
+   "roc_auc": 0.5,
+   "pr_auc": 0.427072,
+   "FP": 0,
+   "FN": 20104
+  },
+  {
+   "representation": "R1",
+   "model": "Logistic Regression",
+   "accuracy": 0.989124,
+   "recall": 0.975627,
+   "specificity": 0.999184,
+   "mcc": 0.977911,
+   "roc_auc": 0.995501,
+   "pr_auc": 0.996663,
+   "FP": 22,
+   "FN": 490
+  },
+  {
+   "representation": "R1",
+   "model": "Decision Tree",
+   "accuracy": 0.990865,
+   "recall": 0.979904,
+   "specificity": 0.999036,
+   "mcc": 0.981422,
+   "roc_auc": 0.990955,
+   "pr_auc": 0.993618,
+   "FP": 26,
+   "FN": 404
+  },
+  {
+   "representation": "R1",
+   "model": "Random Forest",
+   "accuracy": 0.991588,
+   "recall": 0.980501,
+   "specificity": 0.999852,
+   "mcc": 0.982908,
+   "roc_auc": 0.997356,
+   "pr_auc": 0.997831,
+   "FP": 4,
+   "FN": 392
+  },
+  {
+   "representation": "R1",
+   "model": "Extra Trees",
+   "accuracy": 0.991694,
+   "recall": 0.98075,
+   "specificity": 0.999852,
+   "mcc": 0.983122,
+   "roc_auc": 0.997343,
+   "pr_auc": 0.997839,
+   "FP": 4,
+   "FN": 387
+  },
+  {
+   "representation": "R1",
+   "model": "HistGradientBoosting",
+   "accuracy": 0.991843,
+   "recall": 0.981496,
+   "specificity": 0.999555,
+   "mcc": 0.983413,
+   "roc_auc": 0.997304,
+   "pr_auc": 0.997812,
+   "FP": 12,
+   "FN": 372
+  },
+  {
+   "representation": "R1",
+   "model": "SVM (RBF, subsample)",
+   "accuracy": 0.988422,
+   "recall": 0.97309,
+   "specificity": 0.999852,
+   "mcc": 0.976528,
+   "roc_auc": 0.99239,
+   "pr_auc": 0.994977,
+   "FP": 4,
+   "FN": 541
+  },
+  {
+   "representation": "R2",
+   "model": "Dummy (prior)",
+   "accuracy": 0.572928,
+   "recall": 0.0,
+   "specificity": 1.0,
+   "mcc": 0.0,
+   "roc_auc": 0.5,
+   "pr_auc": 0.427072,
+   "FP": 0,
+   "FN": 20104
+  },
+  {
+   "representation": "R2",
+   "model": "Logistic Regression",
+   "accuracy": 0.81767,
+   "recall": 0.631019,
+   "specificity": 0.956804,
+   "mcc": 0.638069,
+   "roc_auc": 0.829538,
+   "pr_auc": 0.856426,
+   "FP": 1165,
+   "FN": 7418
+  },
+  {
+   "representation": "R2",
+   "model": "Decision Tree",
+   "accuracy": 0.816268,
+   "recall": 0.629875,
+   "specificity": 0.955209,
+   "mcc": 0.63483,
+   "roc_auc": 0.836012,
+   "pr_auc": 0.851679,
+   "FP": 1208,
+   "FN": 7441
+  },
+  {
+   "representation": "R2",
+   "model": "Random Forest",
+   "accuracy": 0.820007,
+   "recall": 0.637137,
+   "specificity": 0.956322,
+   "mcc": 0.642364,
+   "roc_auc": 0.840687,
+   "pr_auc": 0.863035,
+   "FP": 1178,
+   "FN": 7295
+  },
+  {
+   "representation": "R2",
+   "model": "Extra Trees",
+   "accuracy": 0.820708,
+   "recall": 0.637087,
+   "specificity": 0.957582,
+   "mcc": 0.644141,
+   "roc_auc": 0.8403,
+   "pr_auc": 0.862727,
+   "FP": 1144,
+   "FN": 7296
+  },
+  {
+   "representation": "R2",
+   "model": "HistGradientBoosting",
+   "accuracy": 0.820708,
+   "recall": 0.63455,
+   "specificity": 0.959473,
+   "mcc": 0.644814,
+   "roc_auc": 0.844029,
+   "pr_auc": 0.865095,
+   "FP": 1093,
+   "FN": 7347
+  },
+  {
+   "representation": "R2",
+   "model": "SVM (RBF, subsample)",
+   "accuracy": 0.818137,
+   "recall": 0.626393,
+   "specificity": 0.961068,
+   "mcc": 0.640517,
+   "roc_auc": 0.822852,
+   "pr_auc": 0.846166,
+   "FP": 1050,
+   "FN": 7511
+  }
+ ],
+ "sri_lanka": {
+  "phiusiil_lk_urls": 68,
+  "phiusiil_lk_phishing": 7,
+  "activedns_domains": 40119,
+  "activedns_R2_tier_shares": {
+   "LOWER": 0.1138,
+   "MEDIUM": 0.8842,
+   "HIGH": 0.002
+  },
+  "independent_performance": "Not measurable: no independently verified, labelled Sri Lankan dataset"
+ }
+}
