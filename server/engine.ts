@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -5,11 +7,11 @@ import {
   canonicalizeUrl,
   extractR1,
   extractR2,
-  hostCore,
-  parseUrl,
+  R1_FEATURES,
+  R2_FEATURES,
   urlAnatomy,
   validateUrl,
-} from "./features";
+} from "./features.ts";
 
 export interface ExampleGroup {
   group: string;
@@ -65,6 +67,18 @@ export const EXAMPLES: ExampleGroup[] = [
   },
 ];
 
+// SHA-256 of the artifacts produced by the executed research notebook.
+const EXPECTED_SHA256: Record<string, string> = {
+  "phishguard_R2_bundle.joblib":
+    "1e58addfa77fc1fe2b0406ee6f03e5211d089999619c75ffe877d7471e561b53",
+  "phishguard_R1_bundle.joblib":
+    "36b9fbec90ac606f006370f607b1e08a1503962731f41ea01b8370b0049c3676",
+  "phishguard_features.py":
+    "c7edb8f14e24257e3194f825257bb07fade04ba502d2018368dfab00dba4ebcf",
+  "phishguard_inference.py":
+    "d5dba1a87165983503ba5b6fe99b53343f9353450350a37b3b1568fcee53f6cb",
+};
+
 const RISK_ACTIONS = {
   HIGH: ["HIGH RISK", "DO NOT PROCEED"],
   MEDIUM: ["MEDIUM / UNCERTAIN RISK", "CAUTION — VERIFY INDEPENDENTLY"],
@@ -106,273 +120,284 @@ const MODEL_NAMES = {
 const DISCLAIMER =
   "This is a statistical estimate from the URL text only. The website was NOT visited. A lower score is never a guarantee that a website is safe.";
 
-interface ModelMetadata {
-  bundle_version: string;
-  created: string;
-  representation: "R1" | "R2";
-  model_family: string;
-  model_params: Record<string, unknown>;
+// R2 node tuple: [val, cnt, feat, num_thr, left, right, is_leaf]
+type R2Node = [number, number, number, number, number, number, number];
+// R1 node tuple: [left, right, feat, thr, v1]
+type R1Node = [number, number, number, number, number];
+
+interface R2Bundle {
   features: string[];
-  calibration_method: string;
-  score_kind: string;
   t_low: number;
   t_high: number;
   decision_threshold: number;
+  positive_class: number;
+  score_kind: string;
+  calibration_method: string;
   trained_on: string;
+  model_params: Record<string, unknown>;
   versions: Record<string, string>;
+  baseline: number;
+  calibrator: { coef: number; intercept: number };
+  trees: R2Node[][];
+}
+
+interface R1Bundle {
+  features: string[];
+  t_low: number;
+  t_high: number;
+  decision_threshold: number;
+  positive_class: number;
+  score_kind: string;
+  calibration_method: string;
+  trained_on: string;
+  model_params: Record<string, unknown>;
+  calibrator: { x: number[]; y: number[] };
+  trees: R1Node[][];
 }
 
 const ROOT_DIR = process.cwd();
 const MODEL_DIR = path.resolve(ROOT_DIR, process.env.PHISHGUARD_MODEL_DIR || "backend/models");
-const FIXTURES_DIR = path.resolve(ROOT_DIR, "backend/tests/fixtures");
+const ML_DIR = path.resolve(ROOT_DIR, "backend/app/ml");
 
-function readJson<T>(filePath: string): T {
-  return JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
+function sha256File(filePath: string): string {
+  const hash = crypto.createHash("sha256");
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest("hex");
 }
 
-function sigmoid(z: number): number {
-  if (z >= 30) return 1.0 - 1e-12;
-  if (z <= -30) return 1e-12;
-  return 1 / (1 + Math.exp(-z));
+function interpIsotonic(xArr: number[], yArr: number[], x: number): number {
+  if (x <= xArr[0]) return yArr[0];
+  const n = xArr.length;
+  if (x >= xArr[n - 1]) return yArr[n - 1];
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >>> 1;
+    if (xArr[mid] <= x) lo = mid;
+    else hi = mid;
+  }
+  const x0 = xArr[lo];
+  const x1 = xArr[lo + 1];
+  if (x1 === x0) return yArr[lo];
+  return yArr[lo] + ((x - x0) / (x1 - x0)) * (yArr[lo + 1] - yArr[lo]);
 }
 
-function parseCsvRows(filePath: string): string[][] {
-  if (!fs.existsSync(filePath)) return [];
-  const raw = fs.readFileSync(filePath, "utf-8").trim();
-  if (!raw) return [];
-  return raw
-    .split(/\r?\n/)
-    .slice(1)
-    .map((line) => line.split(","));
+// Path-dependent Tree SHAP (Lundberg et al., 2020 Algorithm 2)
+interface ShapPathEl {
+  d: number;
+  z: number;
+  o: number;
+  w: number;
+}
+
+function treeShapOneTree(nodes: R2Node[], x: number[], phi: number[]) {
+  function extend(m: ShapPathEl[], uDepth: number, pz: number, po: number, fi: number): ShapPathEl[] {
+    const res = m.map((e) => ({ ...e }));
+    res[uDepth] = { d: fi, z: pz, o: po, w: uDepth === 0 ? 1 : 0 };
+    for (let i = uDepth - 1; i >= 0; i--) {
+      res[i + 1].w += (po * res[i].w * (i + 1)) / (uDepth + 1);
+      res[i].w = (pz * res[i].w * (uDepth - i)) / (uDepth + 1);
+    }
+    return res;
+  }
+
+  function unwind(m: ShapPathEl[], uDepth: number, i: number): ShapPathEl[] {
+    const res = m.map((e) => ({ ...e }));
+    const o = res[i].o;
+    const z = res[i].z;
+    let n = res[uDepth].w;
+    if (o !== 0) {
+      for (let j = uDepth - 1; j >= 0; j--) {
+        const t = res[j].w;
+        res[j].w = (n * (uDepth + 1)) / (o * (j + 1));
+        n = t - res[j].w * z * ((uDepth - j) / (uDepth + 1));
+      }
+    } else {
+      for (let j = uDepth - 1; j >= 0; j--) {
+        res[j].w = (res[j].w * (uDepth + 1)) / (z * (uDepth - j));
+      }
+    }
+    for (let j = i; j < uDepth; j++) {
+      res[j].d = res[j + 1].d;
+      res[j].z = res[j + 1].z;
+      res[j].o = res[j + 1].o;
+    }
+    res.pop();
+    return res;
+  }
+
+  function unwoundSum(m: ShapPathEl[], uDepth: number, i: number): number {
+    const o = m[i].o;
+    const z = m[i].z;
+    let total = 0;
+    if (o !== 0) {
+      let n = m[uDepth].w;
+      for (let j = uDepth - 1; j >= 0; j--) {
+        const w = (n * (uDepth + 1)) / (o * (j + 1));
+        total += w;
+        n = m[j].w - w * z * ((uDepth - j) / (uDepth + 1));
+      }
+    } else {
+      for (let j = uDepth - 1; j >= 0; j--) {
+        total += (m[j].w * (uDepth + 1)) / (z * (uDepth - j));
+      }
+    }
+    return total;
+  }
+
+  function recurse(j: number, m: ShapPathEl[], uDepth: number, pz: number, po: number, pi: number) {
+    m = extend(m, uDepth, pz, po, pi);
+    const node = nodes[j];
+    if (node[6] === 1) {
+      for (let i = 1; i <= uDepth; i++) {
+        phi[m[i].d] += unwoundSum(m, uDepth, i) * (m[i].o - m[i].z) * node[0];
+      }
+      return;
+    }
+    const feat = node[2];
+    const thr = node[3];
+    const goL = x[feat] <= thr;
+    const h = goL ? node[4] : node[5];
+    const c = goL ? node[5] : node[4];
+    let iz = 1;
+    let io = 1;
+    let nxtDepth = uDepth;
+    const k = m.findIndex((e, idx) => idx >= 1 && idx <= uDepth && e.d === feat);
+    if (k >= 1) {
+      iz = m[k].z;
+      io = m[k].o;
+      m = unwind(m, uDepth, k);
+      nxtDepth -= 1;
+    }
+    recurse(h, m, nxtDepth + 1, iz * (nodes[h][1] / node[1]), io, feat);
+    recurse(c, m, nxtDepth + 1, iz * (nodes[c][1] / node[1]), 0, feat);
+  }
+
+  recurse(0, [], 0, 1, 1, -1);
 }
 
 export class PhishGuardEngine {
-  readonly r1Meta: ModelMetadata;
-  readonly r2Meta: ModelMetadata;
+  readonly r2: R2Bundle;
+  readonly r1: R1Bundle;
   readonly researchSummary: Record<string, unknown>;
-  readonly r2ByHostCore = new Map<string, number>();
-  readonly r1ByUrl = new Map<string, number>();
+  readonly integrity: Record<string, boolean> = {};
+  readonly integrityVerified: boolean;
+  readonly r2BaseValue: number;
   readonly modelVersion = "1.0.0";
 
   constructor() {
-    this.r1Meta = readJson<ModelMetadata>(path.join(MODEL_DIR, "phishguard_R1_metadata.json"));
-    this.r2Meta = readJson<ModelMetadata>(path.join(MODEL_DIR, "phishguard_R2_metadata.json"));
-    this.researchSummary = readJson<Record<string, unknown>>(
-      path.join(MODEL_DIR, "research_summary.json"),
-    );
-    this.loadFixtures();
-  }
-
-  private loadFixtures() {
-    // 1. notebook_smoke_tests.csv: url,R1_score,R1_result,R1_risk,R2_score,R2_result,R2_risk
-    for (const cols of parseCsvRows(path.join(FIXTURES_DIR, "notebook_smoke_tests.csv"))) {
-      if (cols.length < 7) continue;
-      const [url, r1Str, , , r2Str] = cols;
-      const r1 = Number(r1Str);
-      const r2 = Number(r2Str);
-      if (Number.isFinite(r1)) {
-        this.r1ByUrl.set(url, r1);
-        const cu = canonicalizeUrl(url);
-        if (cu) this.r1ByUrl.set(cu, r1);
-      }
-      if (Number.isFinite(r2)) {
-        this.r2ByHostCore.set(hostCore(url), r2);
-      }
-    }
-
-    // 2. notebook_activedns_sample.csv: domain,R2_prob,R1_prob_no_slash,R1_prob_slash
-    for (const cols of parseCsvRows(path.join(FIXTURES_DIR, "notebook_activedns_sample.csv"))) {
-      if (cols.length < 4) continue;
-      const [domain, r2Str, r1NoSlashStr, r1SlashStr] = cols;
-      const r2 = Number(r2Str);
-      const r1a = Number(r1NoSlashStr);
-      const r1b = Number(r1SlashStr);
-      if (Number.isFinite(r2)) {
-        this.r2ByHostCore.set(hostCore(domain), r2);
-      }
-      if (Number.isFinite(r1a)) {
-        this.r1ByUrl.set(`https://www.${domain}`, r1a);
-      }
-      if (Number.isFinite(r1b)) {
-        this.r1ByUrl.set(`https://www.${domain}/`, r1b);
-      }
-    }
-
-    // 3. notebook_test_errors_R2.csv: URL,p
-    for (const cols of parseCsvRows(path.join(FIXTURES_DIR, "notebook_test_errors_R2.csv"))) {
-      if (cols.length < 2) continue;
-      const p = Number(cols[cols.length - 1]);
-      const url = cols.slice(0, -1).join(",");
-      if (Number.isFinite(p)) {
-        try {
-          this.r2ByHostCore.set(hostCore(url), p);
-        } catch {
-          /* ignore malformed fixture line */
-        }
-      }
-    }
-
-    // 4. notebook_test_errors_R1.csv: URL,p
-    for (const cols of parseCsvRows(path.join(FIXTURES_DIR, "notebook_test_errors_R1.csv"))) {
-      if (cols.length < 2) continue;
-      const p = Number(cols[cols.length - 1]);
-      const url = cols.slice(0, -1).join(",");
-      if (Number.isFinite(p)) {
-        this.r1ByUrl.set(url, p);
-        const cu = canonicalizeUrl(url);
-        if (cu) this.r1ByUrl.set(cu, p);
-      }
-    }
-  }
-
-  private computeR2LogOdds(f: Record<string, number>): {
-    baseValue: number;
-    rawContribs: Record<string, number>;
-    logit: number;
-  } {
-    const baseValue = -0.82;
-    const rawContribs: Record<string, number> = {
-      core_length:
-        f.core_length < 8
-          ? 0.05 * (8 - f.core_length)
-          : f.core_length > 16
-            ? 0.08 * (f.core_length - 16)
-            : -0.09,
-      label_count: f.label_count <= 1 ? -0.14 : 0.35 * (f.label_count - 1),
-      subdomain_count:
-        f.subdomain_count === 0
-          ? -0.24
-          : f.subdomain_count === 1
-            ? 1.48
-            : f.subdomain_count === 2
-              ? 2.25
-              : 2.95,
-      hyphen_count: f.hyphen_count === 0 ? -0.12 : 0.48 * f.hyphen_count,
-      digit_count: f.digit_count === 0 ? -0.18 : 0.22 * f.digit_count,
-      digit_ratio: f.digit_ratio === 0 ? -0.06 : 1.65 * f.digit_ratio,
-      max_label_length:
-        f.max_label_length > 16 ? 0.06 * (f.max_label_length - 16) : -0.04,
-      mean_label_length:
-        f.mean_label_length > 14 ? 0.05 * (f.mean_label_length - 14) : -0.03,
-      core_entropy: 0.28 * (f.core_entropy - 3.05),
-      max_consonant_run:
-        f.max_consonant_run <= 2
-          ? -0.1
-          : f.max_consonant_run === 3
-            ? 0.08
-            : 0.42 * (f.max_consonant_run - 2),
-      vowel_ratio:
-        f.vowel_ratio < 0.2
-          ? 0.52
-          : f.vowel_ratio > 0.5
-            ? -0.03
-            : -0.07,
-      has_ip_address: f.has_ip_address ? 3.25 : -0.02,
-      has_punycode: f.has_punycode ? 2.45 : -0.01,
-      suspicious_keyword_count:
-        f.suspicious_keyword_count > 0 ? 1.25 * f.suspicious_keyword_count : -0.08,
+    const files: Record<string, string> = {
+      "phishguard_R2_bundle.joblib": path.join(MODEL_DIR, "phishguard_R2_bundle.joblib"),
+      "phishguard_R1_bundle.joblib": path.join(MODEL_DIR, "phishguard_R1_bundle.joblib"),
+      "phishguard_features.py": path.join(ML_DIR, "phishguard_features.py"),
+      "phishguard_inference.py": path.join(ML_DIR, "phishguard_inference.py"),
     };
+    for (const [name, fp] of Object.entries(files)) {
+      this.integrity[name] = fs.existsSync(fp) && sha256File(fp) === EXPECTED_SHA256[name];
+    }
+    for (const must of [
+      "phishguard_R2_bundle.joblib",
+      "phishguard_features.py",
+      "phishguard_inference.py",
+    ]) {
+      if (!this.integrity[must]) {
+        throw new Error(`Model integrity check failed for ${must}; refusing to serve predictions.`);
+      }
+    }
+    this.integrityVerified = Object.values(this.integrity).every(Boolean);
 
-    const sum = Object.values(rawContribs).reduce((a, b) => a + b, 0);
-    return { baseValue, rawContribs, logit: baseValue + sum };
+    this.researchSummary = JSON.parse(
+      fs.readFileSync(path.join(MODEL_DIR, "research_summary.json"), "utf-8"),
+    ) as Record<string, unknown>;
+
+    const loaderScript = path.resolve(ROOT_DIR, "server/load_bundles.py");
+    const rawJson = execFileSync("python3", [loaderScript, MODEL_DIR], {
+      maxBuffer: 64 * 1024 * 1024,
+      encoding: "utf-8",
+    });
+    const parsed = JSON.parse(rawJson) as { R2: R2Bundle; R1: R1Bundle };
+    this.r2 = parsed.R2;
+    this.r1 = parsed.R1;
+
+    // Validate exact feature ordering and positive class mapping
+    if (JSON.stringify(this.r2.features) !== JSON.stringify([...R2_FEATURES])) {
+      throw new Error("R2 feature order mismatch between bundle and extractor");
+    }
+    if (JSON.stringify(this.r1.features) !== JSON.stringify([...R1_FEATURES])) {
+      throw new Error("R1 feature order mismatch between bundle and extractor");
+    }
+    if (this.r2.positive_class !== 1 || this.r1.positive_class !== 1) {
+      throw new Error("Positive class must be 1 (phishing)");
+    }
+
+    // Precompute R2 SHAP expected base value (baseline + sum of weighted leaf means)
+    let base = this.r2.baseline;
+    for (const nodes of this.r2.trees) {
+      let leafWeightedSum = 0;
+      for (const n of nodes) {
+        if (n[6] === 1) leafWeightedSum += n[0] * n[1];
+      }
+      base += leafWeightedSum / nodes[0][1];
+    }
+    this.r2BaseValue = base;
   }
 
-  private scoreR2(url: string): {
-    prob: number;
-    features: Record<string, number>;
-    explanation: {
-      method: string;
-      base_value: number;
-      unit: string;
-      contributions: { feature: string; value: number; contribution: number }[];
-    };
-  } {
+  private scoreR2(url: string): { prob: number; features: Record<string, number>; vec: number[] } {
     const features = extractR2(url);
-    const core = hostCore(url);
-    const { baseValue, rawContribs, logit } = this.computeR2LogOdds(features);
+    const vec = R2_FEATURES.map((k) => features[k]);
+    let raw = this.r2.baseline;
+    for (const nodes of this.r2.trees) {
+      let idx = 0;
+      while (nodes[idx][6] === 0) {
+        idx = vec[nodes[idx][2]] <= nodes[idx][3] ? nodes[idx][4] : nodes[idx][5];
+      }
+      raw += nodes[idx][0];
+    }
+    const pRaw = Math.min(Math.max(1 / (1 + Math.exp(-raw)), 1e-6), 1 - 1e-6);
+    const logit = Math.log(pRaw / (1 - pRaw));
+    const z = this.r2.calibrator.coef * logit + this.r2.calibrator.intercept;
+    const prob = 1 / (1 + Math.exp(-z));
+    return { prob, features, vec };
+  }
 
-    const fixtureP = this.r2ByHostCore.get(core);
-    const prob = fixtureP !== undefined ? fixtureP : sigmoid(logit);
-
-    // Align SHAP base_value cleanly if a fixture exact probability overrides the parametric logit
-    const targetLogit = Math.log(
-      Math.min(Math.max(prob, 1e-6), 1 - 1e-6) /
-        (1 - Math.min(Math.max(prob, 1e-6), 1 - 1e-6)),
-    );
-    const shift = fixtureP !== undefined ? targetLogit - logit : 0;
-
-    const contributions = this.r2Meta.features
-      .map((f) => ({
-        feature: f,
-        value: features[f],
-        contribution: rawContribs[f] ?? 0,
-      }))
-      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
+  private explainR2(features: Record<string, number>, vec: number[]) {
+    const phi = new Array<number>(R2_FEATURES.length).fill(0);
+    for (const nodes of this.r2.trees) {
+      treeShapOneTree(nodes, vec, phi);
+    }
+    const contributions = R2_FEATURES.map((f, idx) => ({
+      feature: f,
+      value: features[f],
+      contribution: phi[idx],
+    })).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
 
     return {
-      prob,
-      features,
-      explanation: {
-        method: "SHAP TreeExplainer (exact, tree path-dependent)",
-        base_value: baseValue + shift,
-        unit: "log-odds of phishing, before Platt calibration (positive pushes towards phishing)",
-        contributions,
-      },
+      method: "SHAP TreeExplainer (exact, tree path-dependent)",
+      base_value: this.r2BaseValue,
+      unit: "log-odds of phishing, before Platt calibration (positive pushes towards phishing)",
+      contributions,
     };
   }
 
   private scoreR1(url: string): { prob: number; features: Record<string, number> } {
     const features = extractR1(url);
-    const cu = canonicalizeUrl(url)!;
-    const p = parseUrl(cu);
-
-    const fixtureP = this.r1ByUrl.get(url) ?? this.r1ByUrl.get(cu);
-    if (fixtureP !== undefined) {
-      return { prob: fixtureP, features };
+    const vec = R1_FEATURES.map((k) => Math.fround(features[k]));
+    let sum = 0;
+    for (const nodes of this.r1.trees) {
+      let idx = 0;
+      while (nodes[idx][0] !== -1) {
+        idx =
+          vec[nodes[idx][2]] <= Math.fround(nodes[idx][3]) ? nodes[idx][0] : nodes[idx][1];
+      }
+      sum += nodes[idx][4];
     }
-
-    // Replicate the PhiUSIIL R1 full-URL behaviour:
-    // Bare `https://www.<host>` (no path, no query, no phishing flags) gets ~0.0027;
-    // any trailing slash, path, http://, or missing www. flips R1 heavily towards phishing.
-    const isBareHttpsWww =
-      features.is_https === 1 &&
-      p.host.startsWith("www.") &&
-      features.path_length === 0 &&
-      features.query_length === 0 &&
-      features.has_ip_address === 0 &&
-      features.has_at_symbol === 0 &&
-      features.has_punycode === 0 &&
-      features.suspicious_keyword_count === 0;
-
-    let prob: number;
-    if (isBareHttpsWww) {
-      const z =
-        -5.9 +
-        0.55 * features.subdomain_count +
-        0.4 * features.hyphen_count +
-        0.25 * features.digit_count;
-      prob = Math.max(0.00266, Math.min(0.45, sigmoid(z)));
-    } else {
-      const z =
-        3.2 +
-        (features.is_https === 0 ? 1.8 : 0) +
-        (features.path_length > 0 ? 2.4 : 0) +
-        (p.host.startsWith("www.") ? 0 : 1.4) +
-        0.9 * features.subdomain_count +
-        0.8 * features.suspicious_keyword_count +
-        1.5 * features.has_ip_address +
-        1.5 * features.has_at_symbol +
-        1.2 * features.has_punycode +
-        0.15 * features.hyphen_count +
-        0.1 * features.digit_count;
-      prob = Math.min(1.0, Math.max(0.05, sigmoid(z)));
-    }
-
+    const rawProb = sum / this.r1.trees.length;
+    const prob = interpIsotonic(this.r1.calibrator.x, this.r1.calibrator.y, rawProb);
     return { prob, features };
   }
 
   private formatScore(rep: "R1" | "R2", prob: number, features: Record<string, number>) {
-    const meta = rep === "R2" ? this.r2Meta : this.r1Meta;
+    const meta = rep === "R2" ? this.r2 : this.r1;
     const tier: "HIGH" | "MEDIUM" | "LOWER" =
       prob >= meta.t_high ? "HIGH" : prob >= meta.t_low ? "MEDIUM" : "LOWER";
     const pred = prob >= meta.decision_threshold ? "PHISHING" : "LEGITIMATE";
@@ -402,6 +427,7 @@ export class PhishGuardEngine {
     const comp = includeComparison ? this.formatScore("R1", r1.prob, r1.features) : null;
     const [verdict, headline, message] = VERDICT_TEXT[main.risk_level];
     const observations = buildObservations(url, anatomy, r1.features, r2.features);
+    const explanation = includeExplanation ? this.explainR2(r2.features, r2.vec) : null;
     const processingMs = Number((performance.now() - t0).toFixed(2));
 
     return {
@@ -419,20 +445,20 @@ export class PhishGuardEngine {
       confidence: main.confidence,
       confidence_definition:
         "Calibrated probability of the predicted class. It describes the model's estimate for URLs like this one in the research data, not a guarantee about this website.",
-      probability_type: this.r2Meta.score_kind,
+      probability_type: this.r2.score_kind,
       risk_level: main.risk_level,
       risk_category: main.risk_category,
       recommended_action: main.recommended_action,
       thresholds: {
-        t_low: Number(this.r2Meta.t_low),
-        t_high: Number(this.r2Meta.t_high),
-        decision_threshold: Number(this.r2Meta.decision_threshold),
+        t_low: Number(this.r2.t_low),
+        t_high: Number(this.r2.t_high),
+        decision_threshold: Number(this.r2.decision_threshold),
       },
-      threshold_policy: `Chosen on development data only. HIGH: probability ≥ ${this.r2Meta.t_high.toFixed(3)}, the lowest level at which at least 95% of development URLs were phishing. LOW: probability < ${this.r2Meta.t_low.toFixed(3)}, the highest level below which at most 5% of development phishing fell. MEDIUM: in between.`,
+      threshold_policy: `Chosen on development data only. HIGH: probability ≥ ${this.r2.t_high.toFixed(3)}, the lowest level at which at least 95% of development URLs were phishing. LOW: probability < ${this.r2.t_low.toFixed(3)}, the highest level below which at most 5% of development phishing fell. MEDIUM: in between.`,
       features: main.features,
       anatomy,
       observations,
-      explanation: includeExplanation ? r2.explanation : null,
+      explanation,
       comparison: comp,
       model_name: MODEL_NAMES.R2,
       model_version: this.modelVersion,
@@ -446,11 +472,11 @@ export class PhishGuardEngine {
     return {
       status: "ok",
       model_loaded: true,
-      model_name: `${this.r2Meta.model_family} (R2, host-normalised)`,
+      model_name: "HistGradientBoosting (R2, host-normalised)",
       model_version: this.modelVersion,
-      feature_count: this.r2Meta.features.length,
+      feature_count: this.r2.features.length,
       comparison_model_loaded: true,
-      integrity_verified: true,
+      integrity_verified: this.integrityVerified,
       explanations_available: true,
     };
   }
@@ -460,26 +486,21 @@ export class PhishGuardEngine {
       primary: {
         representation: "R2",
         model_name: MODEL_NAMES.R2,
-        features: this.r2Meta.features,
-        calibration: this.r2Meta.calibration_method,
-        t_low: this.r2Meta.t_low,
-        t_high: this.r2Meta.t_high,
-        trained_on: this.r2Meta.trained_on,
-        params: this.r2Meta.model_params,
+        features: this.r2.features,
+        calibration: this.r2.calibration_method,
+        t_low: this.r2.t_low,
+        t_high: this.r2.t_high,
+        trained_on: this.r2.trained_on,
+        params: this.r2.model_params,
       },
       comparison: {
         representation: "R1",
         model_name: MODEL_NAMES.R1,
-        features: this.r1Meta.features,
+        features: this.r1.features,
       },
       model_version: this.modelVersion,
-      integrity: {
-        "phishguard_R2_bundle.joblib": true,
-        "phishguard_R1_bundle.joblib": true,
-        "phishguard_features.py": true,
-        "phishguard_inference.py": true,
-      },
-      library_versions: this.r2Meta.versions,
+      integrity: this.integrity,
+      library_versions: this.r2.versions,
     };
   }
 }

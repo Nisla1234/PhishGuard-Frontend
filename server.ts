@@ -1,25 +1,59 @@
 import fs from "node:fs";
 import path from "node:path";
-import express, { type NextFunction, type Request, type Response } from "express";
-import { EXAMPLES, PhishGuardEngine } from "./server/engine";
-import { InvalidURL, MAX_URL_LENGTH } from "./server/features";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import { EXAMPLES, PhishGuardEngine } from "./server/engine.ts";
+import { InvalidURL, MAX_URL_LENGTH } from "./server/features.ts";
 
-const PORT = Number(process.env.PORT || "3000");
-const IS_PROD = process.env.NODE_ENV === "production";
 const ROOT_DIR = process.cwd();
 const FRONTEND_DIR = path.resolve(ROOT_DIR, "frontend");
 const DIST_DIR = path.resolve(FRONTEND_DIR, "dist");
+const NGINX_PORT = process.env.NGINX_PORT;
+const ENV_PORT = process.env.PORT;
+const PORT = Number(
+  NGINX_PORT && ENV_PORT === NGINX_PORT
+    ? process.env.DEFAULT_APP_PORT || "3000"
+    : ENV_PORT || process.env.DEFAULT_APP_PORT || "3000",
+);
+const HAS_DIST = fs.existsSync(path.join(DIST_DIR, "index.html"));
+const IS_PROD =
+  process.env.NODE_ENV === "production" ||
+  process.env.npm_lifecycle_event === "start" ||
+  (!process.argv.some((arg) => arg.includes("tsx")) && HAS_DIST);
 
 async function start() {
   const app = express();
-  const engine = new PhishGuardEngine();
+
+  let engine: PhishGuardEngine | null = null;
+  let loadError: string | null = null;
+  try {
+    engine = new PhishGuardEngine();
+    console.log(
+      `PhishGuard models loaded (R2: ${engine.r2.trees.length} trees, R1: ${engine.r1.trees.length} trees, integrity_verified=${engine.integrityVerified})`,
+    );
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : String(err);
+    console.error("Model failed to load:", loadError);
+  }
 
   app.use(express.json({ limit: "8kb" }));
 
-  // Security headers matching FastAPI middleware
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  // Security & CORS headers matching FastAPI middleware
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Max-Age", "600");
+    }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
     next();
   });
 
@@ -38,7 +72,8 @@ async function start() {
     next(err);
   });
 
-  // Register API router under /api and also direct endpoints
+  const requireEngine = (): PhishGuardEngine | null => engine;
+
   const apiRouter = express.Router();
   apiRouter.use((_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
@@ -46,7 +81,22 @@ async function start() {
   });
 
   apiRouter.get("/health", (_req, res) => {
-    res.json(engine.health());
+    const e = requireEngine();
+    if (!e) {
+      res.json({
+        status: "degraded",
+        model_loaded: false,
+        model_name: "unavailable",
+        model_version: "1.0.0",
+        feature_count: 0,
+        comparison_model_loaded: false,
+        integrity_verified: false,
+        explanations_available: false,
+        error: loadError ?? undefined,
+      });
+      return;
+    }
+    res.json(e.health());
   });
 
   apiRouter.get("/examples", (_req, res) => {
@@ -54,14 +104,29 @@ async function start() {
   });
 
   apiRouter.get("/research-summary", (_req, res) => {
-    res.json(engine.researchSummary);
+    const e = requireEngine();
+    if (!e) {
+      res.status(503).json({ detail: "The model is not available. Check /health." });
+      return;
+    }
+    res.json(e.researchSummary);
   });
 
   apiRouter.get("/model-info", (_req, res) => {
-    res.json(engine.modelInfo());
+    const e = requireEngine();
+    if (!e) {
+      res.status(503).json({ detail: "The model is not available. Check /health." });
+      return;
+    }
+    res.json(e.modelInfo());
   });
 
   apiRouter.post("/predict", (req, res) => {
+    const e = requireEngine();
+    if (!e) {
+      res.status(503).json({ detail: "The model is not available. Check /health." });
+      return;
+    }
     const body = req.body as Record<string, unknown> | undefined;
     if (!body || typeof body !== "object" || !("url" in body)) {
       res.status(422).json({
@@ -87,7 +152,7 @@ async function start() {
     const includeComparison = body.include_comparison !== false;
     const includeExplanation = body.include_explanation !== false;
     try {
-      const out = engine.predict(rawUrl, includeComparison, includeExplanation);
+      const out = e.predict(rawUrl, includeComparison, includeExplanation);
       res.json(out);
     } catch (exc) {
       if (exc instanceof InvalidURL) {
@@ -102,11 +167,23 @@ async function start() {
   });
 
   app.use("/api", apiRouter);
-  // Also expose direct backend endpoints without colliding with frontend SPA routes
-  app.get("/health", (_req, res) => res.json(engine.health()));
-  app.get("/examples", (_req, res) => res.json(EXAMPLES));
-  app.get("/research-summary", (_req, res) => res.json(engine.researchSummary));
-  app.get("/model-info", (_req, res) => res.json(engine.modelInfo()));
+  // Direct endpoints mirrored for compatibility with direct API callers
+  app.get("/health", (req, res, next) => {
+    req.url = "/health";
+    apiRouter(req, res, next);
+  });
+  app.get("/examples", (req, res, next) => {
+    req.url = "/examples";
+    apiRouter(req, res, next);
+  });
+  app.get("/research-summary", (req, res, next) => {
+    req.url = "/research-summary";
+    apiRouter(req, res, next);
+  });
+  app.get("/model-info", (req, res, next) => {
+    req.url = "/model-info";
+    apiRouter(req, res, next);
+  });
   app.post("/predict", (req, res, next) => {
     req.url = "/predict";
     apiRouter(req, res, next);

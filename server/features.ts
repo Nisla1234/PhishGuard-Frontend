@@ -270,12 +270,16 @@ export function shannonEntropy(s: string): number {
     counts.set(ch, (counts.get(ch) ?? 0) + 1);
   }
   const n = s.length;
-  let ent = 0;
-  for (const c of counts.values()) {
-    const p = c / n;
-    ent -= p * Math.log2(p);
+  let sum = 0.0;
+  let comp = 0.0;
+  for (const cnt of counts.values()) {
+    const p = cnt / n;
+    const x = p * Math.log2(p);
+    const t = sum + x;
+    comp += Math.abs(sum) >= Math.abs(x) ? sum - t + x : x - t + sum;
+    sum = t;
   }
-  return ent;
+  return -(sum + comp);
 }
 
 function isAlpha(ch: string): boolean {
