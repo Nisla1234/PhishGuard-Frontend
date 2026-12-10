@@ -1,7 +1,7 @@
 import type { ExampleGroup, Health, PredictResponse, ResearchSummary } from "../types";
 
-/** The API address comes only from VITE_API_BASE_URL. Nothing is hardcoded. */
-const BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "").trim().replace(/\/+$/, "");
+/** The API address defaults to /api (same-origin Express server) when VITE_API_BASE_URL is not set. */
+const BASE = (((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "").trim() || "/api").replace(/\/+$/, "");
 
 export class ApiError extends Error {
   status?: number;
