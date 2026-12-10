@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildObservations,
   canonicalizeUrl,
@@ -128,7 +129,7 @@ const DISCLAIMER =
 
 // Types R2Node, R1Node, R2Bundle, R1Bundle imported from ./joblibLoader.ts
 
-const ROOT_DIR = process.cwd();
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODEL_DIR = path.resolve(ROOT_DIR, process.env.PHISHGUARD_MODEL_DIR || "backend/models");
 const ML_DIR = path.resolve(ROOT_DIR, "backend/app/ml");
 

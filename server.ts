@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { EXAMPLES, PhishGuardEngine } from "./server/engine.ts";
 import { InvalidURL, MAX_URL_LENGTH } from "./server/features.ts";
 
-const ROOT_DIR = process.cwd();
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(ROOT_DIR, "frontend");
 const DIST_DIR = path.resolve(FRONTEND_DIR, "dist");
 const NGINX_PORT = process.env.NGINX_PORT;
