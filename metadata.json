@@ -1,5 +1,8 @@
 {
   "name": "PhishGuard: URL phishing risk prediction",
   "description": "PhishGuard checks a web address for phishing risk from the URL text alone. The website is never visited.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

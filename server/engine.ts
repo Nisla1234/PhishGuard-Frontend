@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +11,13 @@ import {
   urlAnatomy,
   validateUrl,
 } from "./features.ts";
+import {
+  loadBundlesNative,
+  type R1Bundle,
+  type R1Node,
+  type R2Bundle,
+  type R2Node,
+} from "./joblibLoader.ts";
 
 export interface ExampleGroup {
   group: string;
@@ -120,40 +126,7 @@ const MODEL_NAMES = {
 const DISCLAIMER =
   "This is a statistical estimate from the URL text only. The website was NOT visited. A lower score is never a guarantee that a website is safe.";
 
-// R2 node tuple: [val, cnt, feat, num_thr, left, right, is_leaf]
-type R2Node = [number, number, number, number, number, number, number];
-// R1 node tuple: [left, right, feat, thr, v1]
-type R1Node = [number, number, number, number, number];
-
-interface R2Bundle {
-  features: string[];
-  t_low: number;
-  t_high: number;
-  decision_threshold: number;
-  positive_class: number;
-  score_kind: string;
-  calibration_method: string;
-  trained_on: string;
-  model_params: Record<string, unknown>;
-  versions: Record<string, string>;
-  baseline: number;
-  calibrator: { coef: number; intercept: number };
-  trees: R2Node[][];
-}
-
-interface R1Bundle {
-  features: string[];
-  t_low: number;
-  t_high: number;
-  decision_threshold: number;
-  positive_class: number;
-  score_kind: string;
-  calibration_method: string;
-  trained_on: string;
-  model_params: Record<string, unknown>;
-  calibrator: { x: number[]; y: number[] };
-  trees: R1Node[][];
-}
+// Types R2Node, R1Node, R2Bundle, R1Bundle imported from ./joblibLoader.ts
 
 const ROOT_DIR = process.cwd();
 const MODEL_DIR = path.resolve(ROOT_DIR, process.env.PHISHGUARD_MODEL_DIR || "backend/models");
@@ -297,6 +270,7 @@ export class PhishGuardEngine {
     }
     for (const must of [
       "phishguard_R2_bundle.joblib",
+      "phishguard_R1_bundle.joblib",
       "phishguard_features.py",
       "phishguard_inference.py",
     ]) {
@@ -310,12 +284,7 @@ export class PhishGuardEngine {
       fs.readFileSync(path.join(MODEL_DIR, "research_summary.json"), "utf-8"),
     ) as Record<string, unknown>;
 
-    const loaderScript = path.resolve(ROOT_DIR, "server/load_bundles.py");
-    const rawJson = execFileSync("python3", [loaderScript, MODEL_DIR], {
-      maxBuffer: 64 * 1024 * 1024,
-      encoding: "utf-8",
-    });
-    const parsed = JSON.parse(rawJson) as { R2: R2Bundle; R1: R1Bundle };
+    const parsed = loadBundlesNative(MODEL_DIR);
     this.r2 = parsed.R2;
     this.r1 = parsed.R1;
 
@@ -469,15 +438,20 @@ export class PhishGuardEngine {
   }
 
   health() {
+    const r2Loaded =
+      this.r2.trees.length > 0 && this.r2.features.length === R2_FEATURES.length;
+    const r1Loaded =
+      this.r1.trees.length > 0 && this.r1.features.length === R1_FEATURES.length;
+    const healthy = r2Loaded && r1Loaded && this.integrityVerified;
     return {
-      status: "ok",
-      model_loaded: true,
-      model_name: "HistGradientBoosting (R2, host-normalised)",
+      status: healthy ? "ok" : "degraded",
+      model_loaded: r2Loaded,
+      model_name: r2Loaded ? "HistGradientBoosting (R2, host-normalised)" : "unavailable",
       model_version: this.modelVersion,
-      feature_count: this.r2.features.length,
-      comparison_model_loaded: true,
+      feature_count: r2Loaded ? this.r2.features.length : 0,
+      comparison_model_loaded: r1Loaded,
       integrity_verified: this.integrityVerified,
-      explanations_available: true,
+      explanations_available: r2Loaded,
     };
   }
 
